@@ -29,6 +29,7 @@ members = [
   "bench/tests/helloworld/src-tauri",
 
   # examples
+  "examples/icon-race",
   "examples/file-associations/src-tauri",
   "examples/resources/src-tauri",
   "examples/api/src-tauri",

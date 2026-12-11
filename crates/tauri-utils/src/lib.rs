@@ -404,5 +404,30 @@ where
     return Ok(());
   }
 
-  std::fs::write(path, content)
+  // Repro for #16776: the first compilation to get here writes the file, the second one
+  // truncates it and holds it empty while the first one reads it with `include_bytes!`.
+  let path = path.as_ref();
+  let mark = |name| std::fs::write(path.with_extension(name), []);
+  let wait = |name| {
+    let start = std::time::Instant::now();
+    while !path.with_extension(name).exists() && start.elapsed().as_secs() < 10 {
+      std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    path.with_extension(name).exists()
+  };
+  if std::fs::File::create_new(path.with_extension("first")).is_ok() {
+    let second = wait("second");
+    std::fs::write(path, content)?;
+    mark("written")?;
+    if second {
+      wait("truncated");
+    }
+    return Ok(());
+  }
+  mark("second")?;
+  wait("written");
+  let mut file = std::fs::File::create(path)?;
+  mark("truncated")?;
+  std::thread::sleep(std::time::Duration::from_secs(5));
+  std::io::Write::write_all(&mut file, content.as_ref())
 }

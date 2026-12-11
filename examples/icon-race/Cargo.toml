@@ -1,0 +1,8 @@
+[package]
+name = "icon-race"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+tauri-macros = { path = "../../crates/tauri-macros" }
