@@ -400,34 +400,34 @@ where
   P: AsRef<Path>,
   C: AsRef<[u8]>,
 {
-  if std::fs::read(&path).is_ok_and(|existing| existing == content.as_ref()) {
-    return Ok(());
-  }
-
-  // Repro for #16776: the first compilation to get here writes the file, the second one
-  // truncates it and holds it empty while the first one reads it with `include_bytes!`.
+  // Repro for #16776 with a lock on the cached file itself: the second compilation holds the
+  // lock while the first one reads the file with `include_bytes!`, which Windows refuses.
+  use std::io::{Read, Seek, Write};
   let path = path.as_ref();
-  let mark = |name| std::fs::write(path.with_extension(name), []);
-  let wait = |name| {
-    let start = std::time::Instant::now();
-    while !path.with_extension(name).exists() && start.elapsed().as_secs() < 10 {
-      std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    path.with_extension(name).exists()
-  };
-  if std::fs::File::create_new(path.with_extension("first")).is_ok() {
-    let second = wait("second");
-    std::fs::write(path, content)?;
-    mark("written")?;
-    if second {
-      wait("truncated");
-    }
-    return Ok(());
+  let first = std::fs::File::create_new(path.with_extension("first")).is_ok();
+  if !first {
+    std::fs::write(path.with_extension("second"), [])?;
   }
-  mark("second")?;
-  wait("written");
-  let mut file = std::fs::File::create(path)?;
-  mark("truncated")?;
-  std::thread::sleep(std::time::Duration::from_secs(5));
-  std::io::Write::write_all(&mut file, content.as_ref())
+  let mut file = std::fs::OpenOptions::new()
+    .read(true)
+    .write(true)
+    .create(true)
+    .truncate(false)
+    .open(path)?;
+  file.lock()?;
+  let start = std::time::Instant::now();
+  while first && !path.with_extension("second").exists() && start.elapsed().as_secs() < 10 {
+    std::thread::sleep(std::time::Duration::from_millis(10));
+  }
+  let mut existing = Vec::new();
+  file.read_to_end(&mut existing)?;
+  if existing != content.as_ref() {
+    file.set_len(0)?;
+    file.rewind()?;
+    file.write_all(content.as_ref())?;
+  }
+  if !first {
+    std::thread::sleep(std::time::Duration::from_secs(5));
+  }
+  Ok(())
 }
